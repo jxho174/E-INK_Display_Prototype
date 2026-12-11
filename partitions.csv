@@ -1,0 +1,5 @@
+# Name,   Type, SubType, Offset,  Size,  Flags
+# nvs is 64 KB (default 24 KB is too small for a 12480-byte image + URL)
+nvs,      data, nvs,     0x9000,  0x10000,
+phy_init, data, phy,     0x19000, 0x1000,
+factory,  app,  factory, 0x20000, 3M,
