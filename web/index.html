@@ -14,6 +14,7 @@
   section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   h2 { font-size: 16px; margin: 0 0 10px; }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px 16px; background: var(--accent); color: #fff; width: 100%; cursor: pointer; }
+  a.btn { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 12px 16px; background: var(--accent); color: #fff; margin-bottom: 10px; }
   button.secondary { background: #e8e8ed; color: var(--ink); }
   button:disabled { opacity: .4; cursor: default; }
   input[type=url] { font: inherit; width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
@@ -37,6 +38,7 @@
   <section id="s-connect">
     <h2>1. Connect</h2>
     <p class="note" id="hint"></p>
+    <a id="open-chrome" class="btn hidden">Open in Chrome</a>
     <button id="btn-connect">Connect to card</button>
     <p id="status"></p>
   </section>
@@ -83,9 +85,27 @@ let device, chars = {}, statusWaiter = null, sourceImg = null, frame = null;
 function say(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
 
+// QR scanner apps often open links in their own browser (Mi Browser, in-app WebView) that has
+// navigator.bluetooth but rejects it with "Web Bluetooth is not supported on this platform".
+// On Android an intent:// link reopens this exact URL (token included) in real Chrome.
+const isAndroid = /Android/i.test(navigator.userAgent);
+const looksNotChrome = /; wv\)|MiuiBrowser|XiaoMi|SamsungBrowser|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent);
+function offerChrome(msg) {
+  $('hint').textContent = msg;
+  if (isAndroid) {
+    $('open-chrome').href = `intent://${location.host}${location.pathname}${location.search}` +
+      `#Intent;scheme=https;package=com.android.chrome;end`;
+    show('open-chrome');
+    show('btn-connect', false);
+  } else {
+    $('btn-connect').disabled = true;
+  }
+}
+
 if (!navigator.bluetooth) {
-  $('hint').textContent = 'This browser has no Web Bluetooth. Use Chrome on Android or on a computer (not iPhone).';
-  $('btn-connect').disabled = true;
+  offerChrome('This browser has no Web Bluetooth. Use Chrome on Android or on a computer (not iPhone).');
+} else if (isAndroid && looksNotChrome) {
+  offerChrome('This browser can\'t use Bluetooth. Open this page in Chrome.');
 } else if (!token) {
   $('hint').textContent = 'Hold the card button for 2 seconds, then scan the QR code on the card.';
   $('btn-connect').disabled = true;
@@ -130,6 +150,11 @@ $('btn-connect').onclick = async () => {
     say('Connected.', 'ok');
     show('btn-connect', false); show('s-image'); show('s-link'); show('s-done');
   } catch (err) {
+    if (err.name === 'NotSupportedError' || /not supported on this platform/i.test(err.message)) {
+      say('');
+      offerChrome('This browser can\'t use Bluetooth. Open this page in Chrome.');
+      return;
+    }
     say(err.message, 'err');
     if (device && device.gatt.connected) device.gatt.disconnect();
   }
