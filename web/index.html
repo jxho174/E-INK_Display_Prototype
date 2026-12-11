@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tickey card</title>
+<style>
+  :root { --ink: #1d1d1f; --muted: #6e6e73; --line: #d9d9de; --bg: #f5f5f7; --accent: #1d1d1f; --ok: #1a7f37; --err: #c62828; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 460px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px 16px; background: var(--accent); color: #fff; width: 100%; cursor: pointer; }
+  button.secondary { background: #e8e8ed; color: var(--ink); }
+  button:disabled { opacity: .4; cursor: default; }
+  input[type=url] { font: inherit; width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
+  input[type=file] { display: none; }
+  label.pick { display: block; text-align: center; padding: 12px; border: 1.5px dashed var(--line); border-radius: 10px; cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; color: var(--muted); font-size: 14px; }
+  .row input[type=range] { flex: 1; }
+  canvas { display: block; margin: 0 auto 12px; border: 1px solid var(--line); border-radius: 6px; width: 180px; height: 312px; image-rendering: pixelated; background: #fff; }
+  progress { width: 100%; height: 8px; margin-bottom: 10px; }
+  #status { font-size: 14px; min-height: 1.4em; margin: 6px 0 0; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+  .hidden { display: none; }
+  .note { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tickey card</h1>
+  <p class="sub">Change the picture and the tap-to-open link on your e-ink card.</p>
+
+  <section id="s-connect">
+    <h2>1. Connect</h2>
+    <p class="note" id="hint"></p>
+    <button id="btn-connect">Connect to card</button>
+    <p id="status"></p>
+  </section>
+
+  <section id="s-image" class="hidden">
+    <h2>2. Picture</h2>
+    <label class="pick" for="file">Choose a photo…</label>
+    <input type="file" id="file" accept="image/*">
+    <div id="edit" class="hidden">
+      <canvas id="preview" width="240" height="416"></canvas>
+      <div class="row">Brightness <input type="range" id="bright" min="-80" max="80" value="0"></div>
+      <div class="row">Contrast <input type="range" id="contrast" min="-60" max="100" value="20"></div>
+      <div class="row"><label><input type="checkbox" id="dither" checked> Dithering (better for photos)</label></div>
+      <progress id="progress" value="0" max="1" class="hidden"></progress>
+      <button id="btn-upload">Send to card</button>
+    </div>
+  </section>
+
+  <section id="s-link" class="hidden">
+    <h2>3. NFC link</h2>
+    <input type="url" id="url" placeholder="https://www.linkedin.com/in/…" maxlength="240">
+    <button id="btn-url">Save link</button>
+  </section>
+
+  <section id="s-done" class="hidden">
+    <button id="btn-disconnect" class="secondary">Done – disconnect</button>
+  </section>
+</main>
+
+<script>
+// Protocol: docs/protocol.md in the firmware repo. UUIDs 7a1c00XX-5b3e-4c8e-9f2a-1d6e8b4c3a10.
+const uuid = n => `7a1c00${n}-5b3e-4c8e-9f2a-1d6e8b4c3a10`;
+const SVC = uuid('01'), CH_AUTH = uuid('02'), CH_IMAGE = uuid('03'), CH_URL = uuid('04'), CH_STATUS = uuid('05');
+const W = 240, H = 416, FRAME = W * H / 8, CHUNK = 240;
+const ST = { READY: 0x00, IMAGE_SHOWN: 0x01, URL_SAVED: 0x02 };
+const ST_TEXT = { 0x10: 'wrong or expired code – long-press the card button and scan the new QR',
+  0x11: 'transfer out of order', 0x12: 'data corrupted (CRC)', 0x13: 'wrong size', 0x14: 'card busy, try again',
+  0x15: 'NFC write failed', 0x16: 'saving to flash failed' };
+
+const $ = id => document.getElementById(id);
+const token = new URLSearchParams(location.search).get('t');
+let device, chars = {}, statusWaiter = null, sourceImg = null, frame = null;
+
+function say(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
+function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
+
+if (!navigator.bluetooth) {
+  $('hint').textContent = 'This browser has no Web Bluetooth. Use Chrome on Android or on a computer (not iPhone).';
+  $('btn-connect').disabled = true;
+} else if (!token) {
+  $('hint').textContent = 'Hold the card button for 2 seconds, then scan the QR code on the card.';
+  $('btn-connect').disabled = true;
+} else {
+  $('hint').textContent = 'Keep the card nearby. The QR code is valid for 2 minutes.';
+}
+
+// Resolves on the next status notification from the card.
+function nextStatus(ms = 15000) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { statusWaiter = null; reject(new Error('no answer from card')); }, ms);
+    statusWaiter = code => { clearTimeout(t); statusWaiter = null; resolve(code); };
+  });
+}
+function onStatus(e) {
+  const code = e.target.value.getUint8(0);
+  if (statusWaiter) statusWaiter(code);
+}
+function expect(code, want) {
+  if (code !== want) throw new Error(ST_TEXT[code] || `card error 0x${code.toString(16)}`);
+}
+
+$('btn-connect').onclick = async () => {
+  try {
+    say('Looking for the card…');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    for (const [k, u] of Object.entries({ auth: CH_AUTH, image: CH_IMAGE, url: CH_URL, status: CH_STATUS }))
+      chars[k] = await svc.getCharacteristic(u);
+    chars.status.addEventListener('characteristicvaluechanged', onStatus);
+    await chars.status.startNotifications();
+
+    say('Checking code…');
+    const st = nextStatus();
+    await chars.auth.writeValueWithResponse(new TextEncoder().encode(token)).catch(() => {});
+    expect(await st, ST.READY);
+
+    const cur = new TextDecoder().decode(await chars.url.readValue());
+    $('url').value = cur;
+    say('Connected.', 'ok');
+    show('btn-connect', false); show('s-image'); show('s-link'); show('s-done');
+  } catch (err) {
+    say(err.message, 'err');
+    if (device && device.gatt.connected) device.gatt.disconnect();
+  }
+};
+
+function onDisconnected() {
+  say('Disconnected. To change something again, long-press the card button for a new QR code.');
+  ['s-image', 's-link', 's-done'].forEach(id => show(id, false));
+  show('btn-connect'); $('btn-connect').disabled = true;
+}
+
+$('btn-disconnect').onclick = () => device && device.gatt.disconnect();
+
+// ---------- picture -> 1-bit frame ----------
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const img = new Image();
+  img.onload = () => { sourceImg = img; show('edit'); render(); };
+  img.src = URL.createObjectURL(f);
+};
+['bright', 'contrast', 'dither'].forEach(id => $(id).oninput = render);
+
+function render() {
+  if (!sourceImg) return;
+  const c = $('preview'), ctx = c.getContext('2d', { willReadFrequently: true });
+  // "cover": fill 240x416, crop what sticks out, keep it centred
+  const s = Math.max(W / sourceImg.width, H / sourceImg.height);
+  const w = sourceImg.width * s, h = sourceImg.height * s;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(sourceImg, (W - w) / 2, (H - h) / 2, w, h);
+
+  const px = ctx.getImageData(0, 0, W, H), d = px.data;
+  const b = +$('bright').value, k = (100 + +$('contrast').value) / 100;
+  const g = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const y = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    g[i] = (y - 128) * k + 128 + b;
+  }
+  const dither = $('dither').checked;
+  frame = new Uint8Array(FRAME).fill(0xFF);           // 1 = white
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, old = g[i], white = old >= 128, err = old - (white ? 255 : 0);
+    if (dither) {                                      // Floyd–Steinberg: push the error to neighbours
+      if (x + 1 < W) g[i + 1] += err * 7 / 16;
+      if (y + 1 < H) {
+        if (x > 0) g[i + W - 1] += err * 3 / 16;
+        g[i + W] += err * 5 / 16;
+        if (x + 1 < W) g[i + W + 1] += err * 1 / 16;
+      }
+    }
+    if (!white) frame[y * (W / 8) + (x >> 3)] &= ~(0x80 >> (x & 7));   // MSB = leftmost pixel
+    const v = white ? 255 : 0;
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v;
+  }
+  ctx.putImageData(px, 0, 0);
+}
+
+// Same CRC-32 as the firmware (zlib): reflected, poly 0xEDB88320.
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (const byte of buf) { c ^= byte; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); }
+  return (~c) >>> 0;
+}
+
+$('btn-upload').onclick = async () => {
+  if (!frame) return;
+  const btn = $('btn-upload'), bar = $('progress');
+  btn.disabled = true; show('progress');
+  try {
+    const start = new Uint8Array(9), dv = new DataView(start.buffer);
+    start[0] = 0x01; dv.setUint32(1, FRAME, true); dv.setUint32(5, crc32(frame), true);
+    await chars.image.writeValueWithResponse(start);
+
+    const n = Math.ceil(FRAME / CHUNK);
+    for (let seq = 0; seq < n; seq++) {
+      const part = frame.subarray(seq * CHUNK, (seq + 1) * CHUNK);
+      const pkt = new Uint8Array(3 + part.length);
+      pkt[0] = 0x02; pkt[1] = seq & 0xFF; pkt[2] = seq >> 8; pkt.set(part, 3);
+      await chars.image.writeValueWithResponse(pkt);     // the response is the per-chunk ACK
+      bar.value = (seq + 1) / n;
+      say(`Sending… ${Math.round((seq + 1) / n * 100)}%`);
+    }
+    const st = nextStatus(20000);
+    await chars.image.writeValueWithResponse(new Uint8Array([0x03]));
+    say('Card is refreshing the display…');
+    expect(await st, ST.IMAGE_SHOWN);
+    say('Picture updated.', 'ok');
+  } catch (err) {
+    say('Upload failed: ' + err.message, 'err');
+  } finally {
+    btn.disabled = false; show('progress', false); bar.value = 0;
+  }
+};
+
+$('btn-url').onclick = async () => {
+  const url = $('url').value.trim();
+  if (!/^https?:\/\/.+/.test(url)) return say('Link must start with http:// or https://', 'err');
+  try {
+    const st = nextStatus();
+    await chars.url.writeValueWithResponse(new TextEncoder().encode(url));
+    expect(await st, ST.URL_SAVED);
+    say('Link saved to the NFC tag.', 'ok');
+  } catch (err) {
+    say('Saving link failed: ' + err.message, 'err');
+  }
+};
+</script>
+</body>
+</html>
