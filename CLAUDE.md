@@ -76,8 +76,9 @@ Never use: GPIO35–37 (octal PSRAM), strapping pins 0/3/45/46, GPIO19/20 (USB).
   [5]+[6] BLE + web page + image upload — written, firmware builds, NOT yet tested. NimBLE enabled in
       sdkconfig. PAIR_URL_BASE = https://jxho174.github.io/E-INK_Display_Prototype/web/
       (repo github.com/jxho174/E-INK_Display_Prototype, public; Pages from main / root; page = web/index.html).
-      Page LIVE since 2026-12-12. The repo holds only README + web/index.html (the firmware is not in it);
-      after editing web/index.html locally, copy it into a clone of the repo and push (gh is logged in as jxho174).
+      Page LIVE since 2026-12-12. Since 2026-12-12 this project folder IS that git repo (public, branch main,
+      includes firmware, sdkconfig, assets/). Pushing main also updates the live page. gh is logged in as jxho174.
+      Commit/push only when asked. build/, managed_components/, .cache/, sdkconfig.old are gitignored.
 - Monitor/flash port = native USB `/dev/cu.usbmodem1101`. The board's COM/UART port
   (`/dev/cu.usbmodem5CF90297571`) only shows the ROM lines, app logs go to native USB. VS Code has two
   settings: `idf.port` AND `idf.monitorPort` in .vscode/settings.json.
