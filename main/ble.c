@@ -21,13 +21,13 @@
 static const char *TAG = "ble";
 
 // UUIDs 7a1c00XX-5b3e-4c8e-9f2a-1d6e8b4c3a10 (NimBLE wants the bytes reversed)
-#define TICKEY_UUID(xx) BLE_UUID128_INIT(0x10, 0x3a, 0x4c, 0x8b, 0x6e, 0x1d, 0x2a, 0x9f, \
+#define INKTAP_UUID(xx) BLE_UUID128_INIT(0x10, 0x3a, 0x4c, 0x8b, 0x6e, 0x1d, 0x2a, 0x9f, \
                                          0x8e, 0x4c, 0x3e, 0x5b, xx, 0x00, 0x1c, 0x7a)
-static const ble_uuid128_t UUID_SVC    = TICKEY_UUID(0x01);
-static const ble_uuid128_t UUID_AUTH   = TICKEY_UUID(0x02);
-static const ble_uuid128_t UUID_IMAGE  = TICKEY_UUID(0x03);
-static const ble_uuid128_t UUID_URL    = TICKEY_UUID(0x04);
-static const ble_uuid128_t UUID_STATUS = TICKEY_UUID(0x05);
+static const ble_uuid128_t UUID_SVC    = INKTAP_UUID(0x01);
+static const ble_uuid128_t UUID_AUTH   = INKTAP_UUID(0x02);
+static const ble_uuid128_t UUID_IMAGE  = INKTAP_UUID(0x03);
+static const ble_uuid128_t UUID_URL    = INKTAP_UUID(0x04);
+static const ble_uuid128_t UUID_STATUS = INKTAP_UUID(0x05);
 
 enum { OP_START = 0x01, OP_DATA = 0x02, OP_END = 0x03 };
 
@@ -291,7 +291,7 @@ void ble_init(void)
     ble_svc_gatt_init();
     ESP_ERROR_CHECK(ble_gatts_count_cfg(s_services));
     ESP_ERROR_CHECK(ble_gatts_add_svcs(s_services));
-    ble_svc_gap_device_name_set("Tickey");
+    ble_svc_gap_device_name_set("InkTap");
 
     nimble_port_freertos_init(host_task);
 }

@@ -1,4 +1,4 @@
-# NFC E-ink Smart Card — firmware (my-tickey)
+# NFC E-ink Smart Card "InkTap" — firmware (renamed from Tickey on 2026-12-12: name taken by a real product)
 
 ## What this project is
 A smart business card:

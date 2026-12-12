@@ -1,7 +1,7 @@
-# Tickey — NFC E-ink Smart Business Card
+# InkTap — NFC E-ink Smart Business Card
 
 ## 1. Overview
-Tickey is a business card with a 3.7" e-ink screen and an NFC tag.
+InkTap is a business card with a 3.7" e-ink screen and an NFC tag.
 
 - The screen shows a picture of your choice. It keeps the picture with no power, like paper.
 - Tapping a phone on the card opens your link (landing page, LinkedIn, …).
