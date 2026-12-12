@@ -26,3 +26,4 @@ const uint8_t *ble_image_buffer(void);        // valid after EV_IMAGE_RECEIVED
 void ble_image_done(uint8_t status);          // main finished with the buffer
 void ble_set_url(const char *url);            // what a read of the url characteristic returns
 void ble_notify_status(uint8_t status);
+bool ble_is_authed(void);                     // a phone is connected AND sent the right token

@@ -63,10 +63,11 @@ void ble_notify_status(uint8_t status)
     }
 }
 
-static void post(app_event_type_t type)
+// Returns false if the queue was full and the event was dropped (we never wait in the BLE task).
+static bool post(app_event_type_t type)
 {
     app_event_t ev = { .type = type };
-    xQueueSend(g_events, &ev, 0);
+    return xQueueSend(g_events, &ev, 0) == pdTRUE;
 }
 
 // Same length + every byte compared, so timing doesn't reveal how much of the token matched.
@@ -127,7 +128,11 @@ static int write_image(const uint8_t *b, uint16_t len)
         }
         ESP_LOGI(TAG, "image received OK (%u chunks)", s_img_seq);
         s_busy = true;                       // buffer belongs to main until ble_image_done()
-        post(EV_IMAGE_RECEIVED);
+        if (!post(EV_IMAGE_RECEIVED)) {      // main never hears about it -> would stay busy forever
+            s_busy = false;
+            ble_notify_status(ST_ERR_BUSY);
+            return BLE_ATT_ERR_UNLIKELY;
+        }
         return 0;
     }
     }
@@ -177,7 +182,10 @@ static int access_cb(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
         app_event_t ev = { .type = EV_URL_RECEIVED };
         memcpy(ev.url, buf, len);
         ev.url[len] = 0;
-        xQueueSend(g_events, &ev, 0);
+        if (xQueueSend(g_events, &ev, 0) != pdTRUE) {
+            ble_notify_status(ST_ERR_BUSY);
+            return BLE_ATT_ERR_UNLIKELY;
+        }
         return 0;
     }
     return BLE_ATT_ERR_UNLIKELY;
@@ -289,8 +297,13 @@ void ble_init(void)
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
-    ESP_ERROR_CHECK(ble_gatts_count_cfg(s_services));
-    ESP_ERROR_CHECK(ble_gatts_add_svcs(s_services));
+    // NimBLE functions return NimBLE codes (BLE_HS_E...), not esp_err_t, so no ESP_ERROR_CHECK here.
+    int rc = ble_gatts_count_cfg(s_services);
+    if (rc == 0) rc = ble_gatts_add_svcs(s_services);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "GATT table rejected, NimBLE rc=%d", rc);
+        abort();
+    }
     ble_svc_gap_device_name_set("InkTap");
 
     nimble_port_freertos_init(host_task);
@@ -316,6 +329,8 @@ void ble_pairing_close(void)
 }
 
 const uint8_t *ble_image_buffer(void) { return s_img; }
+
+bool ble_is_authed(void) { return s_conn != BLE_HS_CONN_HANDLE_NONE && s_authed; }
 
 void ble_image_done(uint8_t status)
 {

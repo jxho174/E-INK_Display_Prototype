@@ -5,8 +5,8 @@ Firmware: `main/ble.c`. Client: `web/index.html` (Web Bluetooth). Don't change w
 ## Pairing window
 - Long-press the card button (2 s) → firmware makes a 16-byte random token, shows a QR with
   `PAIR_URL_BASE?t=<32 hex chars>` and starts advertising (name "InkTap", service UUID below).
-- Window closes after 2 min (extended 30 s at a time while a phone is connected), on any button
-  press, or when the phone disconnects. Closing stops advertising, disconnects, and erases the token.
+- Window closes after 2 min (extended 30 s at a time only while an *authenticated* phone is connected,
+  never beyond 10 min in total), on any button press, or when the phone disconnects. Closing stops advertising, disconnects, and erases the token.
 - Security level for now: one-time token only. HMAC-SHA256 challenge-response replaces it in milestone 7.
 
 ## GATT

@@ -9,6 +9,9 @@
 6. [Button: Debounce, Tasks and Queues](#6-button-debounce-tasks-and-queues)
 7. [I2C and the NFC Tag (NDEF)](#7-i2c-and-the-nfc-tag-ndef)
 8. [Finding and Reading a Header (the workflow)](#8-finding-and-reading-a-header-the-workflow)
+9. [Saving Data: NVS and the Partition Table](#9-saving-data-nvs-and-the-partition-table)
+10. [BLE: GAP, GATT and Our Service](#10-ble-gap-gatt-and-our-service)
+11. [Sharing Work Between Tasks Safely](#11-sharing-work-between-tasks-safely)
 
 ---
 
@@ -219,4 +222,74 @@ esp_err_t gpio_config(const gpio_config_t *pGPIOConfig);
 
 Rule of thumb: **read the `@brief` + `@param` + `@return` of one function, find the same call in an
 example, then write one line.** Repeat. That is what "coding it" actually looks like.
+
+---
+
+## 9. Saving Data: NVS and the Partition Table
+Code: `main/storage.c`, `partitions.csv`. **NVS** (Non-Volatile Storage) = a small key-value store in flash.
+It survives power-off, like a tiny dictionary on disk.
+
+| Call | Does |
+|---|---|
+| `nvs_flash_init()` | Mount the NVS partition (once at boot) |
+| `nvs_open("card", NVS_READWRITE, &h)` | Open a namespace (= folder, max 15 chars) |
+| `nvs_set_blob(h, "img", buf, 12480)` / `nvs_set_str(h, "url", s)` | Stage a value |
+| `nvs_commit(h)` | **Actually write** to flash — forget this and nothing is saved |
+| `nvs_get_blob(h, "img", buf, &len)` | Read it back (`len` in = buffer size, out = real size) |
+| `nvs_close(h)` | Done |
+
+Flash is split into **partitions**, listed in `partitions.csv`:
+```
+nvs,      data, nvs,     0x9000,  0x10000,   # 64 KB: our picture + link live here
+phy_init, data, phy,     0x19000, 0x1000,    # radio calibration
+factory,  app,  factory, 0x20000, 3M,        # the program itself
+```
+- The default NVS is 24 KB: too small, because rewriting a 12 KB blob needs room for the new copy
+  **before** the old one is erased (~25 KB).
+- Changing the table → `nvs_flash_init` returns `ESP_ERR_NVS_NO_FREE_PAGES` → we erase and start fresh.
+
+---
+
+## 10. BLE: GAP, GATT and Our Service
+Code: `main/ble.c`, pattern from `examples/bluetooth/nimble/bleprph`. Spec: `docs/protocol.md`.
+
+| Word | Meaning | In our card |
+|---|---|---|
+| Peripheral / Central | waits for a connection / starts one | card = peripheral, phone = central |
+| **GAP** | *finding and connecting*: advertising, connect, disconnect | `advertise()`, `gap_event()` |
+| **GATT** | *the data once connected*: a table of services and characteristics | `s_services[]` |
+| Service | a group of values, with a UUID | `7a1c0001-…` |
+| Characteristic | one value the phone can read / write / get notified about | auth, image, url, status |
+| Notify | card pushes a new value without the phone asking | status byte (`ble_gatts_chr_updated`) |
+| MTU | max bytes per packet; negotiated at connect | we ask 256 → 240-byte image chunks fit |
+| UUID | 128-bit ID; NimBLE stores the bytes **reversed** | `INKTAP_UUID(xx)` macro |
+
+```c
+{ .uuid = &UUID_URL.u, .access_cb = access_cb,
+  .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE },   // phone may read and write it
+```
+Every read/write of any characteristic calls `access_cb()`. It checks `ctxt->op` (read or write) and the UUID,
+then answers. Returning `0` = OK; returning `BLE_ATT_ERR_...` = the phone's `writeValue()` promise fails.
+
+Advertising packet = **31 bytes max**: flags (3) + 128-bit service UUID (18) = 21. The name "InkTap" didn't fit
+nicely, so it goes in the **scan response** (a second packet the phone asks for).
+
+---
+
+## 11. Sharing Work Between Tasks Safely
+NimBLE runs its own **host task**. `access_cb()` and `gap_event()` run inside it, so they must be quick:
+a 3 s e-ink refresh there would freeze Bluetooth (the phone times out and disconnects).
+
+```
+BLE host task:  receive chunk → memcpy → check CRC → xQueueSend(EV_IMAGE_RECEIVED) → return (fast)
+main task:      xQueueReceive → save to NVS → epd_show (3 s) → ble_image_done(ST_IMAGE_SHOWN)
+```
+
+| Rule | Why | Where |
+|---|---|---|
+| Hand slow work to another task through a **queue** | callbacks stay fast | `post()` in `ble.c` |
+| Never wait inside the callback: `xQueueSend(q, &ev, 0)` | waiting would stall the BLE stack | `ble.c` |
+| **Check** the send: it returns `pdFALSE` if the queue is full | a lost event left `s_busy` stuck = no uploads until reboot (fixed) | `OP_END` |
+| One owner per buffer at a time (`s_busy`) | BLE must not overwrite the image while main copies it | `write_image()` |
+| Main task stack 8192 (was 3584) | main now holds events + URL buffers + calls NFC/NVS/SPI; overflow = crash | `sdkconfig` |
 

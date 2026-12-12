@@ -123,8 +123,9 @@ void app_main(void)
     button_start();
 
     // Main loop: every event (button, BLE) arrives in g_events.
-    bool pairing = false, connected = false;
-    int64_t deadline_us = 0;
+    bool pairing = false;
+    int64_t deadline_us = 0;        // when the pairing window closes (can be extended)
+    int64_t hard_limit_us = 0;      // never extended past this
 
     while (1) {
         TickType_t wait = portMAX_DELAY;
@@ -135,8 +136,12 @@ void app_main(void)
 
         app_event_t ev;
         if (!xQueueReceive(g_events, &ev, wait)) {     // deadline reached
-            if (connected) {
-                deadline_us = esp_timer_get_time() + 30 * 1000000LL;   // page still busy: give it 30 s more
+            int64_t now = esp_timer_get_time();
+            // Only a phone that sent the right token earns more time, and never past the hard limit.
+            // A device that connects without the token can't keep the window (and radio) open.
+            if (ble_is_authed() && now < hard_limit_us) {
+                deadline_us = now + (int64_t)PAIR_EXTEND_MS * 1000;
+                if (deadline_us > hard_limit_us) deadline_us = hard_limit_us;
             } else {
                 stop_pairing("timeout");
                 pairing = false;
@@ -150,17 +155,17 @@ void app_main(void)
             if (!pairing && ev.type == EV_BUTTON_LONG) {
                 start_pairing();
                 pairing = true;
-                deadline_us = esp_timer_get_time() + (int64_t)PAIR_WINDOW_MS * 1000;
+                int64_t now = esp_timer_get_time();
+                deadline_us   = now + (int64_t)PAIR_WINDOW_MS * 1000;
+                hard_limit_us = now + (int64_t)PAIR_MAX_MS * 1000;
             } else if (pairing) {                  // any press while pairing closes it
                 stop_pairing("button");
                 pairing = false;
             }
             break;
         case EV_BLE_CONNECTED:
-            connected = true;
-            break;
+            break;                                 // nothing to do until the phone sends the token
         case EV_BLE_DISCONNECTED:
-            connected = false;
             if (pairing) {                         // one-time token: a finished session closes pairing
                 stop_pairing("phone disconnected");
                 pairing = false;

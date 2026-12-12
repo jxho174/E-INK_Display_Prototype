@@ -81,6 +81,7 @@ const ST_TEXT = { 0x10: 'wrong or expired code – long-press the card button an
 const $ = id => document.getElementById(id);
 const token = new URLSearchParams(location.search).get('t');
 let device, chars = {}, statusWaiter = null, sourceImg = null, frame = null;
+let lastStatus = null;   // last code the card notified, to explain a failed write
 
 function say(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
@@ -122,8 +123,11 @@ function nextStatus(ms = 15000) {
 }
 function onStatus(e) {
   const code = e.target.value.getUint8(0);
+  lastStatus = code;
   if (statusWaiter) statusWaiter(code);
 }
+// A rejected write only says "GATT operation failed"; the card notifies the real reason just before.
+function why(err) { return (lastStatus !== null && ST_TEXT[lastStatus]) || err.message; }
 function expect(code, want) {
   if (code !== want) throw new Error(ST_TEXT[code] || `card error 0x${code.toString(16)}`);
 }
@@ -224,6 +228,7 @@ $('btn-upload').onclick = async () => {
   if (!frame) return;
   const btn = $('btn-upload'), bar = $('progress');
   btn.disabled = true; show('progress');
+  lastStatus = null;
   try {
     const start = new Uint8Array(9), dv = new DataView(start.buffer);
     start[0] = 0x01; dv.setUint32(1, FRAME, true); dv.setUint32(5, crc32(frame), true);
@@ -239,12 +244,13 @@ $('btn-upload').onclick = async () => {
       say(`Sending… ${Math.round((seq + 1) / n * 100)}%`);
     }
     const st = nextStatus(20000);
+    st.catch(() => {});                                 // handled below; avoids an unhandled rejection if END fails
     await chars.image.writeValueWithResponse(new Uint8Array([0x03]));
     say('Card is refreshing the display…');
     expect(await st, ST.IMAGE_SHOWN);
     say('Picture updated.', 'ok');
   } catch (err) {
-    say('Upload failed: ' + err.message, 'err');
+    say('Upload failed: ' + why(err), 'err');
   } finally {
     btn.disabled = false; show('progress', false); bar.value = 0;
   }
@@ -253,13 +259,17 @@ $('btn-upload').onclick = async () => {
 $('btn-url').onclick = async () => {
   const url = $('url').value.trim();
   if (!/^https?:\/\/.+/.test(url)) return say('Link must start with http:// or https://', 'err');
+  const bytes = new TextEncoder().encode(url);           // the card's limit is bytes, not characters
+  if (bytes.length > 240) return say(`Link too long: ${bytes.length} bytes, max 240`, 'err');
+  lastStatus = null;
   try {
     const st = nextStatus();
-    await chars.url.writeValueWithResponse(new TextEncoder().encode(url));
+    st.catch(() => {});
+    await chars.url.writeValueWithResponse(bytes);
     expect(await st, ST.URL_SAVED);
     say('Link saved to the NFC tag.', 'ok');
   } catch (err) {
-    say('Saving link failed: ' + err.message, 'err');
+    say('Saving link failed: ' + why(err), 'err');
   }
 };
 </script>
