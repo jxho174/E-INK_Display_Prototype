@@ -114,6 +114,9 @@ web/index.html              Web Bluetooth page (connect, photo -> dithered 1-bit
 main/ble.c, ble.h           NimBLE GATT service (see docs/protocol.md)
 main/app_events.h           g_events queue: button + BLE events -> main loop
 debug/*.md                  write-ups of problems and how they were fixed
+debug/code-learn.md         learning notes from the first attempt (copied from old my-tickey folder)
+scripts/img2epd.py          PC tool: SVG/PNG -> 12480-byte C array (optional; the web page converts photos now)
+assets/images/              source images for the card
 .vscode/                    editor + ESP-IDF extension settings
 ```
 

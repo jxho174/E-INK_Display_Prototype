@@ -8,6 +8,7 @@
 5. [Talking to the E-paper: D/C, CS and BUSY](#5-talking-to-the-e-paper-dc-cs-and-busy)
 6. [Button: Debounce, Tasks and Queues](#6-button-debounce-tasks-and-queues)
 7. [I2C and the NFC Tag (NDEF)](#7-i2c-and-the-nfc-tag-ndef)
+8. [Finding and Reading a Header (the workflow)](#8-finding-and-reading-a-header-the-workflow)
 
 ---
 
@@ -163,4 +164,59 @@ E1 40 FF 00   03 11   D1 01 0D 55 02 "example.com/"   FE
 ```
 - EEPROM writes take ~5 ms; the chip ignores I2C meanwhile, so we **poll** until it answers (ACK polling).
 - We read first and skip the write if nothing changed: EEPROM cells wear out after many writes.
+
+---
+
+## 8. Finding and Reading a Header (the workflow)
+Nobody memorises APIs. Every driver in this project was written with the same loop:
+
+```
+what I need  →  which component  →  docs page + example  →  header  →  my code
+"read a pin"    esp_driver_gpio     generic_gpio example     gpio.h      button.c
+```
+
+### Where to look, in this order
+| # | Source | Where | Answers |
+|---|---|---|---|
+| 1 | ESP-IDF Programming Guide → API Reference | docs.espressif.com/projects/esp-idf (pick **v6.1.1** + **ESP32-S3** top-left) | What the driver does, how to use it, in what order |
+| 2 | Official examples | `~/.espressif/v6.1.1/esp-idf/examples/` | Working code to copy the pattern from |
+| 3 | The header itself | `…/components/<component>/include/…` (Cmd+click the function in VS Code) | Exact function names, arguments, return values |
+| 4 | Chip / part datasheets | ESP32-S3 datasheet + Technical Reference Manual; `assets/GDEQ037T31.pdf`; ST25DV datasheet | Pins, timings, register/command bytes (the hardware side) |
+
+Where our files came from:
+| File | Built from |
+|---|---|
+| `button.c` | `examples/peripherals/gpio/generic_gpio` + `driver/gpio.h` |
+| `epd.c` | `spi_master.h` + panel datasheet + vendor Arduino sample in `assets/` (command bytes) |
+| `nfc.c` | `driver/i2c_master.h` + ST25DV datasheet (addresses, NDEF layout) |
+| `ble.c` | `examples/bluetooth/nimble/bleprph` (peripheral = waits for a phone) |
+
+### How to read a header: `gpio_config` from `driver/gpio.h`
+```c
+typedef struct {
+    uint64_t pin_bit_mask;      /*!< each bit maps to a GPIO */
+    gpio_mode_t mode;           /*!< input/output mode       */
+    gpio_pullup_t pull_up_en;   /*!< GPIO pull-up            */
+    ...
+} gpio_config_t;
+
+/**
+ * @brief  Configure GPIO's Mode, pull-up, PullDown, IntrType
+ * @param  pGPIOConfig Pointer to GPIO configure struct
+ * @note   This function always overwrite all the current IO configurations
+ * @return ESP_OK success / ESP_ERR_INVALID_ARG Parameter error
+ */
+esp_err_t gpio_config(const gpio_config_t *pGPIOConfig);
+```
+| Part | Read it as | Became in `button.c` |
+|---|---|---|
+| `@brief` | what it does | "set up a pin" |
+| `const gpio_config_t *` | "give me the address of a filled-in struct" | `gpio_config(&cfg)` |
+| struct fields + `/*!< */` | the settings you can choose | `.pin_bit_mask = 1ULL << 13` |
+| field type `gpio_mode_t` | an enum: Cmd+click it to see allowed values | `GPIO_MODE_INPUT` |
+| `@return` | how to check it worked | `ESP_ERROR_CHECK(...)` |
+| `@note` | traps | all settings overwritten, so fill every field you care about |
+
+Rule of thumb: **read the `@brief` + `@param` + `@return` of one function, find the same call in an
+example, then write one line.** Repeat. That is what "coding it" actually looks like.
 
